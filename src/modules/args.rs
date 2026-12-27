@@ -1,12 +1,22 @@
 use anyhow::{bail, Result};
 use chrono::NaiveDate;
-use clap::{Parser, ValueEnum};
+use clap::{Args, Parser, Subcommand, ValueEnum};
 use serde::{Deserialize, Serialize};
 use strum_macros::AsRefStr;
 
 #[derive(Parser)]
-#[command(author, version, about, long_about = None, next_line_help = true)]
+#[command(
+	author,
+	version,
+	about,
+	long_about = None,
+	next_line_help = true,
+	args_conflicts_with_subcommands = true
+)]
 pub struct Cli {
+	#[command(subcommand)]
+	pub command: Option<Commands>,
+
 	/// Address to check the weather
 	pub address: Option<String>,
 
@@ -34,6 +44,87 @@ pub struct Cli {
 	/// Wipe wthrr's configuration data
 	#[arg(short, long, group = "config_file_action")]
 	pub reset: bool,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum Commands {
+	/// Plan activities against the hourly forecast
+	Plan(PlanArgs),
+	/// Compare the daily forecast of two places
+	Vs(VsArgs),
+	/// Rank places by how good the weather is for an activity
+	Where(WhereArgs),
+	/// Interactive terminal UI (needs a build with `--features tui`)
+	Tui(TuiArgs),
+}
+
+/// Options shared by every analysis subcommand.
+#[derive(Args, Debug)]
+pub struct SourceArgs {
+	/// Days to forecast, 1 to 16
+	#[arg(
+		long,
+		short,
+		default_value_t = 2,
+		value_parser = clap::value_parser!(u8).range(1..=16),
+		value_name = "DAYS"
+	)]
+	pub days: u8,
+
+	/// Forecast models, comma separated [e.g.: best_match,icon_seamless]. Defaults to `analysis.models` in the config.
+	#[arg(long, short, use_value_delimiter = true, value_name = "MODEL,...")]
+	pub models: Vec<String>,
+}
+
+#[derive(Args, Debug)]
+pub struct PlanArgs {
+	/// Address to plan for. Defaults to the saved address.
+	pub address: Option<String>,
+
+	/// Activities to score, comma separated [e.g.: run,walk]. Defaults to all.
+	#[arg(long, short, use_value_delimiter = true, value_name = "ACTIVITY,...")]
+	pub activity: Vec<String>,
+
+	/// Show how well the models agree (needs at least two models)
+	#[arg(long)]
+	pub confidence: bool,
+
+	#[command(flatten)]
+	pub source: SourceArgs,
+}
+
+#[derive(Args, Debug)]
+pub struct VsArgs {
+	/// The two places to compare
+	#[arg(required = true, num_args = 2, value_name = "PLACE")]
+	pub places: Vec<String>,
+
+	#[command(flatten)]
+	pub source: SourceArgs,
+}
+
+#[derive(Args, Debug)]
+pub struct WhereArgs {
+	/// Places to rank
+	#[arg(required = true, value_name = "PLACE")]
+	pub places: Vec<String>,
+
+	/// Activities to consider, comma separated [e.g.: run,cycle]. Defaults to all.
+	#[arg(long, short, use_value_delimiter = true, value_name = "ACTIVITY,...")]
+	pub activity: Vec<String>,
+
+	#[command(flatten)]
+	pub source: SourceArgs,
+}
+
+#[derive(Args, Debug)]
+pub struct TuiArgs {
+	/// Places to show as tabs. Defaults to the saved address.
+	#[arg(value_name = "PLACE")]
+	pub places: Vec<String>,
+
+	#[command(flatten)]
+	pub source: SourceArgs,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, AsRefStr, Serialize, Deserialize, Hash)]
@@ -94,4 +185,52 @@ fn parse_language_code(s: &str) -> Result<String> {
 		bail!("\n  The language code must be at least two characters long.")
 	}
 	Ok(s.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn plain_address_still_parses() {
+		let cli = Cli::try_parse_from(["wthrr", "Berlin", "-f", "d"]).unwrap();
+		assert!(cli.command.is_none());
+		assert_eq!(cli.address.as_deref(), Some("Berlin"));
+		assert_eq!(cli.forecast, vec![Forecast::day]);
+	}
+
+	#[test]
+	fn plan_subcommand_parses() {
+		let cli = Cli::try_parse_from(["wthrr", "plan", "Berlin", "-a", "run,walk", "--days", "3"]).unwrap();
+		match cli.command {
+			Some(Commands::Plan(plan)) => {
+				assert_eq!(plan.address.as_deref(), Some("Berlin"));
+				assert_eq!(plan.activity, vec!["run".to_string(), "walk".to_string()]);
+				assert_eq!(plan.source.days, 3);
+			}
+			other => panic!("expected plan, got {other:?}"),
+		}
+	}
+
+	#[test]
+	fn where_takes_several_places() {
+		let cli = Cli::try_parse_from(["wthrr", "where", "Berlin", "Paris", "Rome"]).unwrap();
+		match cli.command {
+			Some(Commands::Where(w)) => assert_eq!(w.places.len(), 3),
+			other => panic!("expected where, got {other:?}"),
+		}
+	}
+
+	#[test]
+	fn vs_needs_exactly_two_places() {
+		assert!(Cli::try_parse_from(["wthrr", "vs", "Berlin"]).is_err());
+		assert!(Cli::try_parse_from(["wthrr", "vs", "Berlin", "Paris", "Rome"]).is_err());
+		assert!(Cli::try_parse_from(["wthrr", "vs", "Berlin", "Paris"]).is_ok());
+	}
+
+	#[test]
+	fn days_are_range_checked() {
+		assert!(Cli::try_parse_from(["wthrr", "plan", "Berlin", "--days", "0"]).is_err());
+		assert!(Cli::try_parse_from(["wthrr", "plan", "Berlin", "--days", "17"]).is_err());
+	}
 }

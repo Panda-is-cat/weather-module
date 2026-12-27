@@ -62,6 +62,8 @@ impl Params {
 				forecast,
 				units,
 				gui,
+				analysis: config.analysis.clone(),
+				tui: config.tui.clone(),
 			},
 			texts,
 			historical_weather,

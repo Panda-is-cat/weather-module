@@ -1,0 +1,44 @@
+# Configuration for wthrr the weathercrab, your weather companion for the terminal
+# Lin: ~/.config/weathercrab/
+# Mac: ~/Library/Application Support/weathercrab/
+# Win: %USERPROFILE%\AppData\Roaming\weathercrab\
+#
+# This file replaces the legacy `wthrr.ron`. If only `wthrr.ron` exists, it is still read and migrated to this format.
+
+address = ""                    # Address to check the weather, e.g.: "Berlin,DE"
+language = "en_US"              # Language code of the output language
+forecast = []                   # Forecast to display without `-f`: ["day"] | ["week"] | ["day", "week"]
+
+[units]
+temperature = "celsius"         # "celsius" | "fahrenheit"
+speed = "kmh"                   # "kmh" | "mph" | "knots" | "ms"
+time = "military"               # "military" | "am_pm"
+precipitation = "probability"   # "probability" | "mm" | "inch"
+
+[gui]
+border = "rounded"              # "rounded" | "single" | "solid" | "double"
+color = "default"               # "default" | "plain"
+greeting = true                 # Display greeting message
+
+[gui.graph]
+# style: "dotted" | { lines = "slim" | "solid" | "dotted" } | { custom = ["⡀", "⡀", "⠄", "⠄", "⠂", "⠂", "⠁", "⠁"] }
+# `custom` takes exactly 8 chars.
+style = { lines = "solid" }
+rowspan = "double"              # Graph height: "double" | "single"
+time_indicator = true           # Indication of the current time in the graph
+
+[analysis]
+# Open-Meteo forecast models. The first one drives segmentation; all of them feed `--confidence`.
+models = ["best_match"]
+
+[analysis.thresholds]
+hot_apparent = 32.0             # apparent temperature (°C) at or above which an hour is tagged `hot`
+cold_apparent = 5.0             # apparent temperature (°C) at or below which an hour is tagged `cold`
+windy_speed = 30.0              # wind speed (km/h) at or above which an hour is tagged `windy`
+strong_uv = 6.0                 # UV index at or above which an hour is tagged `strong UV`
+clear_cloud = 30.0              # cloud cover (%) below which a dry hour is `clear`
+overcast_cloud = 80.0           # cloud cover (%) at or above which a dry hour is `overcast`
+precip_min = 0.2                # precipitation (mm/h) at or above which an hour counts as rain or snow
+
+[tui]
+theme = "default"               # Terminal UI theme: "default" | "dark" | "light" | "plain"

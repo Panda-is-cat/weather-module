@@ -12,13 +12,18 @@ use anyhow::Result;
 use clap::Parser;
 
 use modules::{
-	args::Cli, config::Config, display::product::Product, location::Location, params::Params, weather::Weather,
+	args::Cli, commands, config::Config, display::product::Product, location::Location, params::Params, weather::Weather,
 };
 
 #[tokio::main]
 async fn main() -> Result<()> {
 	let args = Cli::parse();
 	let config = Config::get();
+
+	if let Some(command) = &args.command {
+		return commands::run(command, &config).await;
+	}
+
 	let params = Params::merge(&config, &args).await?;
 
 	run(&params).await?.render(&params)?;

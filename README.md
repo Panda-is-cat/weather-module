@@ -18,6 +18,7 @@ If you spend time in the TUI, you'll have a little companion nearby who knows ab
 ## Contents
 
 - [How to use?](https://github.com/ttytm/wthrr-the-weathercrab#how-to-use)
+- [Analysis commands](https://github.com/ttytm/wthrr-the-weathercrab#analysis-commands)
 - [Showcase](https://github.com/ttytm/wthrr-the-weathercrab#showcase)
 - [Config](https://github.com/ttytm/wthrr-the-weathercrab#config)
 - [Installation](https://github.com/ttytm/wthrr-the-weathercrab#installation)
@@ -87,6 +88,24 @@ Options:
           Print version
 ```
 
+## Analysis commands
+
+Besides the default view, wthrr has four subcommands. Plain `wthrr <ADDRESS> -f d` works as before.
+
+| Command | What it does | Example |
+| --- | --- | --- |
+| `plan` | Splits the hourly forecast into blocks and scores activities (run, walk, cycle, laundry, stargazing, indoor) per block | `wthrr plan Berlin -a run,walk -d 3` |
+| `vs` | Compares the daily forecast of two places | `wthrr vs Berlin Paris -d 5` |
+| `where` | Ranks several places by their best activity window; places that fail to load are listed separately | `wthrr where Berlin Lisbon Oslo -a cycle` |
+| `tui` | Interactive view with one tab per place (needs a build with `--features tui`) | `cargo run --features tui -- tui Berlin Paris` |
+
+Useful flags:
+
+- `-m, --models best_match,icon_seamless` picks the Open-Meteo forecast models. The first one drives the blocks.
+- `plan --confidence` shows how well the models agree. This is agreement between models, not a probability that the forecast is right. It needs at least two models.
+
+Analysis always uses metric values internally. Output is converted to the units in your config. Activities and thresholds are set in the `[analysis]` section of the config (see below).
+
 ## Showcase
 
 |                                         |                                         |
@@ -102,7 +121,7 @@ E.g., the first of the above screenshots show wthrr in nvim(toggleterm) using ki
 
 ## Config
 
-The address, units and default forecast can be saved as default values in wthrr's config file by adding the `-s` flag to a run. This will save the config in `wthrr.ron`.
+The address, units and default forecast can be saved as default values in wthrr's config file by adding the `-s` flag to a run. This will save the config in `wthrr.toml`. An existing `wthrr.ron` is still read and migrated to TOML on first load; the old file is left in place.
 
 **Platform locations:**<br>
 Lin: `~/.config/weathercrab/`<br>

@@ -90,21 +90,38 @@ Options:
 
 ## Analysis commands
 
-Besides the default view, wthrr has four subcommands. Plain `wthrr <ADDRESS> -f d` works as before.
+Besides the default view, wthrr has several subcommands. Plain `wthrr <ADDRESS> -f d` works as before.
 
 | Command | What it does | Example |
 | --- | --- | --- |
-| `plan` | Splits the hourly forecast into blocks and scores activities (run, walk, cycle, laundry, stargazing, indoor) per block | `wthrr plan Berlin -a run,walk -d 3` |
+| `plan` | Splits the hourly forecast into blocks and scores activities (run, walk, cycle, laundry, stargazing, indoor, or your own) per block | `wthrr plan Berlin -a run,walk -d 3` |
 | `vs` | Compares the daily forecast of two places | `wthrr vs Berlin Paris -d 5` |
 | `where` | Ranks several places by their best activity window; places that fail to load are listed separately | `wthrr where Berlin Lisbon Oslo -a cycle` |
-| `tui` | Interactive view with one tab per place (needs a build with `--features tui`) | `cargo run --features tui -- tui Berlin Paris` |
+| `climate` | Monthly normals over a baseline period (default 1991–2020), the last 30 days against that normal, and heat or cold spells over the last year. Uses observed data from the Open-Meteo archive | `wthrr climate Berlin --from 1991 --to 2020` |
+| `enso` | Latest ENSO state from NOAA CPC's Oceanic Niño Index, the recent seasons, and the most recent El Niño and La Niña episodes | `wthrr enso --last 12` |
+| `serve` | Local JSON API for `plan` and `where` (see below) | `wthrr serve --port 8787` |
+| `tui` | Interactive view with one tab per place. `r` reloads the forecasts (needs a build with `--features tui`) | `cargo run --features tui -- tui Berlin Paris` |
 
 Useful flags:
 
 - `-m, --models best_match,icon_seamless` picks the Open-Meteo forecast models. The first one drives the blocks.
+- `-u, --units f,mph,in` and `-l, --language zh_CN` work on every analysis subcommand. They apply to that run only and do not change the saved config.
 - `plan --confidence` shows how well the models agree. This is agreement between models, not a probability that the forecast is right. It needs at least two models.
+- Place names can be aliases from the `[places]` config table, for example `wthrr plan home`.
 
-Analysis always uses metric values internally. Output is converted to the units in your config. Activities and thresholds are set in the `[analysis]` section of the config (see below).
+Analysis always uses metric values internally. Output is converted to the units in your config.
+
+The analysis subcommands print in English or Simplified Chinese (any `zh` language tag, such as `zh_CN`). Other languages currently fall back to English.
+
+### Local JSON API
+
+`wthrr serve` listens on `127.0.0.1:8787` by default. It answers GET requests:
+
+- `/healthz` returns `{"ok": true}`.
+- `/api/plan?place=Berlin&days=2&activity=run,walk` returns the plan for one place.
+- `/api/where?places=Berlin,Paris&days=3&activity=cycle` returns the places ranked by their best window, and lists any that failed.
+
+Errors return status 400 with `{"error": "..."}`. The API has no authentication, so only bind it to another address (`--bind`) on a network you trust.
 
 ## Showcase
 
@@ -121,40 +138,52 @@ E.g., the first of the above screenshots show wthrr in nvim(toggleterm) using ki
 
 ## Config
 
-The address, units and default forecast can be saved as default values in wthrr's config file by adding the `-s` flag to a run. This will save the config in `wthrr.toml`. An existing `wthrr.ron` is still read and migrated to TOML on first load; the old file is left in place.
+The address, units, default forecast and analysis settings can be saved as defaults by adding the `-s` flag to a run. This writes `wthrr.toml`. The file `wthrr.toml` in the repository is a commented sample that lists every option with its default. An existing `wthrr.ron` is still read and migrated to TOML on first load. The old file is left in place.
 
 **Platform locations:**<br>
 Lin: `~/.config/weathercrab/`<br>
 Mac: `~/Library/Application Support/weathercrab/`<br>
-Win: `%USERPROFILE%\AppData\Roaming\weathercrab\`
+Win: `%USERPROFILE%\\AppData\\Roaming\\weathercrab\\`
 
-**Default values**
+### Places
 
-```rust
-(
-    address: "", // Address to check the weather, e.g.: "Berlin,DE"
-    language: "en_US", // Language code of the output language
-    forecast: [], // Forecast to display without adding the `-f` option: `[day]` | `[week]` | `[day, week]`
-    units: (
-        temperature: celsius, // Temperature units: `celsius` | `fahrenheit`
-        speed: kmh, // (Wind)speed units: `kmh` | `mph` | `knots` | `ms`
-        time: military, // Time Format: `military` | `am_pm`
-        precipitation: probability, // Precipitation units: `probability` | `mm` | `inch`
-    ),
-    gui: (
-        border: rounded, // Border style: `rounded` | `single` | `solid` | `double`
-        color: default, // Color: `default` | `plain`
-        graph: (
-            // Graph style: lines(solid) | lines(slim) | lines(dotted) | dotted | custom((char; 8))
-            // `custom` takes exactly 8 chars. E.g. using a set of 4 chars: `custom(('⡀','⡀','⠄','⠄','⠂','⠂','⠁','⠁'))`,
-            style: lines(solid),
-            rowspan: double, // Graph height: `double` | `single`
-            time_indicator: true, // Indication of the current time in the graph: `true` | `false`
-        ),
-        greeting: true, // Display greeting message: `true` | `false`
-    ),
-)
+Give a short name to an address in `[places]`. The name then works wherever a place is accepted, including the plain `wthrr <ADDRESS>` call:
+
+```toml
+[places]
+home = "1 Raffles Place, Singapore"
+office = "Marina Bay, Singapore"
 ```
+
+Names match ignoring case. An unknown name is looked up as a normal address.
+
+### Custom activities
+
+`[[analysis.activities]]` adds an activity, or changes or removes a built-in one with the same `id`:
+
+```toml
+# New activity. Only `id` is required; the rest falls back to these defaults.
+[[analysis.activities]]
+id = "kayak"
+name = "Kayak"
+daylight = "day"                 # "any" | "day" | "night"
+min_duration_h = 1.0
+forbid = ["Thunderstorm", "Rain"]
+temp = { ideal = [15.0, 28.0], limit = [5.0, 35.0], weight = 0.6 }
+wind = { ideal = [0.0, 15.0], limit = [0.0, 35.0], weight = 0.4 }
+
+# Change a built-in activity.
+[[analysis.activities]]
+id = "run"
+min_duration_h = 0.5
+
+# Remove a built-in activity.
+[[analysis.activities]]
+id = "indoor"
+disabled = true
+```
+
+For a metric, `ideal` is the range that scores 100, and the score falls to 0 at `limit`. The limits must satisfy `limit[0] <= ideal[0] <= ideal[1] <= limit[1]`.
 
 ## Installation
 

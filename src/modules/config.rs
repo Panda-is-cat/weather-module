@@ -4,7 +4,7 @@ use optional_struct::{optional_struct, Applicable};
 use ron::{extensions::Extensions, Options};
 use serde::{Deserialize, Serialize};
 use std::{
-	collections::HashSet,
+	collections::{BTreeMap, HashSet},
 	fmt::Display,
 	fs::{self, File},
 	io::Write,
@@ -13,7 +13,7 @@ use std::{
 
 use super::{
 	args::Forecast,
-	analysis::types::SegmentThresholds,
+	analysis::{activity::ActivityConfig, types::SegmentThresholds},
 	display::gui_config::{ConfigFileGui, Gui},
 	units::{ConfigFileUnits, Units},
 };
@@ -30,6 +30,8 @@ pub struct Config {
 	pub gui: Gui,
 	pub analysis: AnalysisConfig,
 	pub tui: TuiConfig,
+	/// `[places]`: short names that stand for an address, e.g. `home = "1 Raffles Place"`.
+	pub places: BTreeMap<String, String>,
 }
 
 impl Default for Config {
@@ -42,6 +44,7 @@ impl Default for Config {
 			gui: Gui::default(),
 			analysis: AnalysisConfig::default(),
 			tui: TuiConfig::default(),
+			places: BTreeMap::new(),
 		}
 	}
 }
@@ -53,6 +56,8 @@ pub struct AnalysisConfig {
 	/// Open-Meteo forecast models. The first one drives segmentation; all of them feed model agreement.
 	pub models: Vec<String>,
 	pub thresholds: SegmentThresholds,
+	/// `[[analysis.activities]]`: custom activities, or overrides of built-in ones by id.
+	pub activities: Vec<ActivityConfig>,
 }
 
 impl Default for AnalysisConfig {
@@ -60,6 +65,7 @@ impl Default for AnalysisConfig {
 		Self {
 			models: vec!["best_match".to_string()],
 			thresholds: SegmentThresholds::default(),
+			activities: Vec::new(),
 		}
 	}
 }
@@ -78,6 +84,14 @@ impl Default for TuiConfig {
 			theme: "default".to_string(),
 		}
 	}
+}
+
+/// Expand a saved place name from `[places]`. Matching ignores case. Anything else is returned unchanged.
+pub fn expand_alias<'a>(query: &'a str, places: &'a BTreeMap<String, String>) -> &'a str {
+	places
+		.iter()
+		.find(|(name, _)| name.eq_ignore_ascii_case(query))
+		.map_or(query, |(_, address)| address.as_str())
 }
 
 pub const CONFIG_DIR_NAME: &str = "weathercrab";
@@ -235,5 +249,45 @@ mod analysis_config_tests {
 		toml::from_str::<ConfigFile>("language = \"de_DE\"\n").unwrap().apply_to(&mut config);
 		assert_eq!(config.analysis, AnalysisConfig::default());
 		assert_eq!(config.tui, TuiConfig::default());
+	}
+}
+
+#[cfg(test)]
+mod places_and_activity_tests {
+	use super::*;
+	use crate::modules::analysis::activity::Daylight;
+
+	#[test]
+	fn places_and_activity_overrides_parse() {
+		let src = r#"
+address = "Berlin"
+language = "en_US"
+
+[places]
+home = "Singapore"
+
+[[analysis.activities]]
+id = "run"
+min_duration_h = 0.5
+
+[[analysis.activities]]
+id = "kayak"
+name = "Kayak"
+daylight = "day"
+temp = { ideal = [15.0, 28.0], limit = [5.0, 35.0], weight = 1.0 }
+"#;
+		let mut config = Config::default();
+		toml::from_str::<ConfigFile>(src).unwrap().apply_to(&mut config);
+		assert_eq!(config.places.get("home").map(String::as_str), Some("Singapore"));
+		assert_eq!(config.analysis.activities.len(), 2);
+		assert_eq!(config.analysis.activities[1].daylight, Some(Daylight::Day));
+	}
+
+	#[test]
+	fn aliases_match_ignoring_case() {
+		let mut places = BTreeMap::new();
+		places.insert("home".to_string(), "Singapore".to_string());
+		assert_eq!(expand_alias("HOME", &places), "Singapore");
+		assert_eq!(expand_alias("Berlin", &places), "Berlin");
 	}
 }

@@ -7,12 +7,13 @@
 
 use super::segment::{coalesce, segmentize, Segment};
 use super::types::{HourlyPoint, SegmentThresholds, WeatherKind};
+use serde::{Deserialize, Serialize};
 
 /// Trapezoidal preference for one metric.
 ///
 /// Score is 1.0 inside `ideal`, falls linearly to 0.0 at the `limit` edges, and
 /// is 0.0 outside `limit`.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct MetricRange {
 	pub ideal: [f32; 2],
 	pub limit: [f32; 2],
@@ -40,7 +41,8 @@ impl MetricRange {
 	}
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Daylight {
 	Any,
 	/// Needs at least one daytime hour in the segment.
@@ -199,6 +201,104 @@ pub fn plan(
 		.collect()
 }
 
+/// `[[analysis.activities]]`: adds an activity, or patches or removes a built-in one with the same `id`.
+///
+/// Only `id` is required. A new activity takes these defaults for anything left out: the id as its name, a minimum
+/// duration of one hour, nothing forbidden, daylight at any time, and no metrics.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ActivityConfig {
+	pub id: String,
+	pub name: Option<String>,
+	pub icon: Option<String>,
+	pub min_duration_h: Option<f32>,
+	pub forbid: Option<Vec<WeatherKind>>,
+	pub daylight: Option<Daylight>,
+	pub temp: Option<MetricRange>,
+	pub wind: Option<MetricRange>,
+	/// Remove the built-in activity with this id.
+	pub disabled: bool,
+}
+
+/// The built-in activities with the configured overrides applied, in order. Invalid settings are errors that
+/// name the activity.
+pub fn merge_activities(overrides: &[ActivityConfig]) -> anyhow::Result<Vec<Activity>> {
+	let mut all = builtin_activities();
+	for o in overrides {
+		if o.id.is_empty() || !o.id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+			anyhow::bail!("Activity id \"{}\" may only contain letters, digits and underscores.", o.id);
+		}
+		let existing = all.iter().position(|a| a.id.eq_ignore_ascii_case(&o.id));
+		match (existing, o.disabled) {
+			(Some(i), true) => {
+				all.remove(i);
+			}
+			(None, true) => {}
+			(Some(i), false) => apply_override(&mut all[i], o),
+			(None, false) => all.push(new_activity(o)),
+		}
+	}
+	for a in &all {
+		validate(a)?;
+	}
+	Ok(all)
+}
+
+fn apply_override(a: &mut Activity, o: &ActivityConfig) {
+	if let Some(name) = &o.name {
+		a.name.clone_from(name);
+	}
+	if let Some(icon) = &o.icon {
+		a.icon = Some(icon.clone());
+	}
+	if let Some(min) = o.min_duration_h {
+		a.min_duration_h = min;
+	}
+	if let Some(forbid) = &o.forbid {
+		a.forbid.clone_from(forbid);
+	}
+	if let Some(daylight) = o.daylight {
+		a.daylight = daylight;
+	}
+	if let Some(temp) = o.temp {
+		a.temp = Some(temp);
+	}
+	if let Some(wind) = o.wind {
+		a.wind = Some(wind);
+	}
+}
+
+fn new_activity(o: &ActivityConfig) -> Activity {
+	Activity {
+		id: o.id.to_ascii_lowercase(),
+		name: o.name.clone().unwrap_or_else(|| o.id.clone()),
+		icon: o.icon.clone(),
+		min_duration_h: o.min_duration_h.unwrap_or(1.0),
+		forbid: o.forbid.clone().unwrap_or_default(),
+		daylight: o.daylight.unwrap_or(Daylight::Any),
+		temp: o.temp,
+		wind: o.wind,
+	}
+}
+
+fn validate(a: &Activity) -> anyhow::Result<()> {
+	if !a.min_duration_h.is_finite() || a.min_duration_h < 0.0 {
+		anyhow::bail!("Activity \"{}\": min_duration_h must be zero or more.", a.id);
+	}
+	for (label, range) in [("temp", a.temp), ("wind", a.wind)] {
+		if let Some(r) = range {
+			let ordered = r.limit[0] <= r.ideal[0] && r.ideal[0] <= r.ideal[1] && r.ideal[1] <= r.limit[1];
+			if !ordered || !r.weight.is_finite() || r.weight < 0.0 {
+				anyhow::bail!(
+					"Activity \"{}\": {label} needs limit[0] <= ideal[0] <= ideal[1] <= limit[1] and a weight of zero or more.",
+					a.id
+				);
+			}
+		}
+	}
+	Ok(())
+}
+
 /// The built-in activity library. Users can override or extend it in config.
 pub fn builtin_activities() -> Vec<Activity> {
 	use WeatherKind::*;
@@ -346,5 +446,69 @@ mod tests {
 		let s = score_segment(find(&acts, "stargaze"), &segs[0], &pts);
 		assert!(s.blocked);
 		assert_eq!(s.reasons, vec!["needs-night"]);
+	}
+}
+
+#[cfg(test)]
+mod override_tests {
+	use super::*;
+
+	fn cfg(id: &str) -> ActivityConfig {
+		ActivityConfig {
+			id: id.into(),
+			..Default::default()
+		}
+	}
+
+	#[test]
+	fn builtin_can_be_patched() {
+		let mut o = cfg("run");
+		o.name = Some("Jog".into());
+		o.min_duration_h = Some(0.5);
+		let all = merge_activities(&[o]).unwrap();
+		let run = all.iter().find(|a| a.id == "run").unwrap();
+		assert_eq!(run.name, "Jog");
+		assert!((run.min_duration_h - 0.5).abs() < 1e-6);
+		let original = builtin_activities().into_iter().find(|a| a.id == "run").unwrap();
+		assert_eq!(run.forbid, original.forbid);
+	}
+
+	#[test]
+	fn new_activity_gets_defaults() {
+		let mut o = cfg("Kayak");
+		o.temp = Some(MetricRange {
+			ideal: [15.0, 28.0],
+			limit: [5.0, 35.0],
+			weight: 1.0,
+		});
+		let all = merge_activities(&[o]).unwrap();
+		let kayak = all.iter().find(|a| a.id == "kayak").unwrap();
+		assert_eq!(kayak.name, "Kayak");
+		assert_eq!(kayak.daylight, Daylight::Any);
+		assert!(kayak.wind.is_none());
+	}
+
+	#[test]
+	fn disabled_removes_builtin() {
+		let mut o = cfg("indoor");
+		o.disabled = true;
+		let all = merge_activities(&[o]).unwrap();
+		assert!(all.iter().all(|a| a.id != "indoor"));
+	}
+
+	#[test]
+	fn bad_range_is_rejected() {
+		let mut o = cfg("bad");
+		o.temp = Some(MetricRange {
+			ideal: [30.0, 10.0],
+			limit: [0.0, 40.0],
+			weight: 1.0,
+		});
+		assert!(merge_activities(&[o]).is_err());
+	}
+
+	#[test]
+	fn bad_id_is_rejected() {
+		assert!(merge_activities(&[cfg("hi there")]).is_err());
 	}
 }

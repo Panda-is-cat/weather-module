@@ -126,6 +126,35 @@ impl Fetched {
 
 /// Values of `var` as reported for `model`. Open-Meteo suffixes names when several models are requested
 /// (`temperature_2m_icon_seamless`) and uses the bare name otherwise.
+const ARCHIVE_URL: &str = "https://archive-api.open-meteo.com/v1/archive";
+const ARCHIVE_DAILY_VARS: &str = "temperature_2m_max,temperature_2m_min,apparent_temperature_max,apparent_temperature_min,precipitation_sum";
+
+/// Observed daily values from the Open-Meteo archive for `start..=end`, in metric units.
+pub async fn fetch_archive(lat: f64, lon: f64, start: NaiveDate, end: NaiveDate) -> Result<Vec<DailyPoint>> {
+	let params: Vec<(&str, String)> = vec![
+		("latitude", lat.to_string()),
+		("longitude", lon.to_string()),
+		("start_date", start.format(DAY_FORMAT).to_string()),
+		("end_date", end.format(DAY_FORMAT).to_string()),
+		("daily", ARCHIVE_DAILY_VARS.to_string()),
+		("timezone", "auto".to_string()),
+	];
+	let url = Url::parse_with_params(ARCHIVE_URL, &params).context("Could not build the archive URL.")?;
+
+	let client = Client::builder().user_agent("wthrr-the-weathercrab").build()?;
+	let res = client.get(url).send().await.context("Archive request failed.")?;
+	let status = res.status();
+	let body: Value = res.json().await.context("Archive response was not valid JSON.")?;
+
+	if !status.is_success() {
+		let reason = body.get("reason").and_then(Value::as_str).unwrap_or("unknown error");
+		bail!("Archive request failed: {reason}");
+	}
+
+	let daily = body.get("daily").context("Archive has no daily data.")?;
+	parse_daily(daily, None)
+}
+
 fn column<'a>(obj: &'a Value, var: &str, model: &str) -> &'a [Value] {
 	obj.get(format!("{var}_{model}").as_str())
 		.or_else(|| obj.get(var))
@@ -195,7 +224,7 @@ fn hourly_points(hourly: &Value, times: &[NaiveDateTime], model: &str) -> Vec<Op
 		.collect()
 }
 
-fn parse_daily(daily: &Value, model: Option<&str>) -> Result<Vec<DailyPoint>> {
+pub fn parse_daily(daily: &Value, model: Option<&str>) -> Result<Vec<DailyPoint>> {
 	let model = model.unwrap_or("");
 	let dates = parse_dates(daily.get("time"))?;
 	let tmax = numbers(column(daily, "temperature_2m_max", model));

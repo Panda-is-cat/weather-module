@@ -1,13 +1,15 @@
 //! Shared plumbing for the analysis commands: place lookup, concurrent loading with per-place failure isolation,
 //! and activity and model selection.
 
+use std::collections::BTreeMap;
+
 use anyhow::{anyhow, bail, Context, Result};
 use futures::future::join_all;
 
 use crate::modules::{
-	analysis::activity::{builtin_activities, Activity},
+	analysis::activity::{merge_activities, Activity},
 	api::ApiQuery,
-	config::Config,
+	config::{expand_alias, Config},
 	location::{GeoIpLocation, Location},
 	series::{self, Fetched},
 };
@@ -17,7 +19,7 @@ pub const MIN_BLOCK_HOURS: f64 = 1.0;
 
 /// A place whose forecast was loaded.
 pub struct CityData {
-	/// The text the user typed.
+	/// The text the user typed, after alias expansion.
 	pub query: String,
 	/// Resolved display name.
 	pub name: String,
@@ -74,9 +76,16 @@ pub async fn load_all(queries: &[String], language: &str, models: &[String], day
 	join_all(futures).await
 }
 
-/// The address to use: the argument if given, otherwise the saved one. `auto` asks for the current location.
+/// Replace any `[places]` alias in `queries` with its address.
+pub fn expand_places(queries: &[String], places: &BTreeMap<String, String>) -> Vec<String> {
+	queries.iter().map(|q| expand_alias(q, places).to_string()).collect()
+}
+
+/// The address to use: the argument if given, otherwise the saved one. Aliases from `[places]` are expanded.
+/// `auto` asks for the current location.
 pub async fn resolve_address(arg: Option<&str>, config: &Config) -> Result<String> {
 	let raw = arg.filter(|s| !s.is_empty()).unwrap_or(config.address.as_str());
+	let raw = expand_alias(raw, &config.places);
 	match raw {
 		"" | "arg_input" => bail!("No address given. Pass one, e.g. `wthrr plan Berlin`, or save a default address."),
 		"auto" => {
@@ -109,18 +118,22 @@ pub fn resolve_models(cli: &[String], configured: &[String]) -> Result<Vec<Strin
 	Ok(models)
 }
 
-/// Built-in activities by id. Empty selection means all of them.
-pub fn select_activities(ids: &[String]) -> Result<Vec<Activity>> {
-	let all = builtin_activities();
+/// Built-in activities with the config's `[[analysis.activities]]` applied.
+pub fn configured_activities(config: &Config) -> Result<Vec<Activity>> {
+	merge_activities(&config.analysis.activities)
+}
+
+/// Activities by id, looked up in `available`. An empty selection means all of them.
+pub fn select_activities(ids: &[String], available: &[Activity]) -> Result<Vec<Activity>> {
 	if ids.is_empty() {
-		return Ok(all);
+		return Ok(available.to_vec());
 	}
 	let mut chosen: Vec<Activity> = Vec::new();
 	for id in ids {
-		let found = all.iter().find(|a| a.id.eq_ignore_ascii_case(id)).ok_or_else(|| {
+		let found = available.iter().find(|a| a.id.eq_ignore_ascii_case(id)).ok_or_else(|| {
 			anyhow!(
 				"Unknown activity \"{id}\". Available: {}.",
-				all.iter().map(|a| a.id.as_str()).collect::<Vec<_>>().join(", ")
+				available.iter().map(|a| a.id.as_str()).collect::<Vec<_>>().join(", ")
 			)
 		})?;
 		if !chosen.iter().any(|a| a.id == found.id) {
@@ -133,6 +146,7 @@ pub fn select_activities(ids: &[String]) -> Result<Vec<Activity>> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use crate::modules::analysis::activity::builtin_activities;
 
 	#[test]
 	fn models_are_trimmed_deduplicated_and_validated() {
@@ -150,15 +164,18 @@ mod tests {
 
 	#[test]
 	fn activities_match_ignoring_case() {
-		let got = select_activities(&["RUN".to_string(), "run".to_string()]).unwrap();
+		let all = builtin_activities();
+		let got = select_activities(&["RUN".to_string(), "run".to_string()], &all).unwrap();
 		assert_eq!(got.len(), 1);
 		assert_eq!(got[0].id, "run");
-		assert_eq!(select_activities(&[]).unwrap().len(), builtin_activities().len());
+		assert_eq!(select_activities(&[], &all).unwrap().len(), all.len());
 	}
 
 	#[test]
 	fn unknown_activity_lists_choices() {
-		let err = select_activities(&["surfing".to_string()]).unwrap_err().to_string();
+		let err = select_activities(&["surfing".to_string()], &builtin_activities())
+			.unwrap_err()
+			.to_string();
 		assert!(err.contains("surfing") && err.contains("run"));
 	}
 
@@ -166,5 +183,13 @@ mod tests {
 	fn short_name_keeps_first_part() {
 		assert_eq!(short_name("Berlin, Deutschland", 16), "Berlin");
 		assert_eq!(short_name("A very long place name indeed", 6), "A very");
+	}
+
+	#[test]
+	fn places_are_expanded_before_loading() {
+		let mut places = BTreeMap::new();
+		places.insert("home".to_string(), "Singapore".to_string());
+		let out = expand_places(&["Home".to_string(), "Berlin".to_string()], &places);
+		assert_eq!(out, vec!["Singapore".to_string(), "Berlin".to_string()]);
 	}
 }

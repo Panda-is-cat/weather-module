@@ -17,68 +17,69 @@ use crate::modules::{
 };
 
 use super::{
-	common::{load_all, resolve_models, select_activities, short_name, CityData, CityEntry, MIN_BLOCK_HOURS},
+	common::{configured_activities, expand_places, load_all, resolve_models, select_activities, short_name, CityData, CityEntry, MIN_BLOCK_HOURS},
 	format,
+	text::{self, fill, Text},
 };
 
 /// The best activity window found for one place.
-struct Ranked {
-	name: String,
-	score: f32,
-	stars: u8,
-	activity: String,
-	start: NaiveDateTime,
-	end: NaiveDateTime,
-	kind: WeatherKind,
+pub(super) struct Ranked {
+	pub(super) name: String,
+	pub(super) score: f32,
+	pub(super) stars: u8,
+	pub(super) activity: String,
+	pub(super) start: NaiveDateTime,
+	pub(super) end: NaiveDateTime,
+	pub(super) kind: WeatherKind,
 }
 
 pub async fn run(args: &WhereArgs, config: &Config) -> Result<()> {
+	let t = text::for_language(&config.language);
 	let models = resolve_models(&args.source.models, &config.analysis.models)?;
-	let activities = select_activities(&args.activity)?;
+	let activities = select_activities(&args.activity, &configured_activities(config)?)?;
 	let thresholds = config.analysis.thresholds;
 	let time = config.units.time;
+	let places = expand_places(&args.places, &config.places);
 
 	let mut ranked: Vec<Ranked> = Vec::new();
 	let mut failed: Vec<(String, String)> = Vec::new();
-	for entry in load_all(&args.places, &config.language, &models, args.source.days).await {
+	for entry in load_all(&places, &config.language, &models, args.source.days).await {
 		match entry {
 			CityEntry::Loaded(city) => match best_window(&city, &activities, &thresholds) {
 				Some(best) => ranked.push(best),
-				None => failed.push((city.query.clone(), "no forecast hours left".to_string())),
+				None => failed.push((city.query.clone(), t.where_no_hours.to_string())),
 			},
 			CityEntry::Failed { query, error } => failed.push((query, error)),
 		}
 	}
 	ranked.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(Ordering::Equal));
 
-	println!(
-		"Where · {} day(s) · models: {}",
-		args.source.days,
-		models.join(", ")
-	);
+	let days = args.source.days.to_string();
+	let models_text = models.join(", ");
+	println!("{}", fill(t.where_header, &[days.as_str(), models_text.as_str()]));
 	println!();
 	for (i, r) in ranked.iter().enumerate() {
-		print_row(i + 1, r, time);
+		print_row(t, i + 1, r, time);
 	}
 
 	if !failed.is_empty() {
 		println!();
-		println!("Could not load:");
+		println!("{}", t.where_not_loaded);
 		for (query, error) in &failed {
 			println!("  ✗ {query}: {error}");
 		}
 	}
 
 	println!();
-	println!("Weather data by Open-Meteo.com");
+	println!("{}", t.attribution);
 
 	if ranked.is_empty() {
-		bail!("No place could be ranked.");
+		bail!("{}", t.where_none);
 	}
 	Ok(())
 }
 
-fn print_row(position: usize, r: &Ranked, time: Time) {
+fn print_row(t: &Text, position: usize, r: &Ranked, time: Time) {
 	println!(
 		"{:>2}. {:<16} {:>3}/100  {}  {:<14} {} · {}",
 		position,
@@ -86,13 +87,13 @@ fn print_row(position: usize, r: &Ranked, time: Time) {
 		r.score.round() as u8,
 		format::stars(r.stars),
 		r.activity,
-		format::span(r.start, r.end, time),
-		format::kind(r.kind),
+		format::span(t, r.start, r.end, time),
+		format::kind(t, r.kind),
 	);
 }
 
 /// The single best non-blocked (activity, window) pair for one place.
-fn best_window(city: &CityData, activities: &[Activity], t: &SegmentThresholds) -> Option<Ranked> {
+pub(super) fn best_window(city: &CityData, activities: &[Activity], t: &SegmentThresholds) -> Option<Ranked> {
 	let points = city.fetched.primary_from(city.fetched.now_local());
 	if points.is_empty() {
 		return None;
@@ -104,7 +105,10 @@ fn best_window(city: &CityData, activities: &[Activity], t: &SegmentThresholds) 
 			if score.blocked {
 				continue;
 			}
-			let better = best.as_ref().map_or(true, |b| score.score > b.score);
+			let better = match &best {
+				Some(b) => score.score > b.score,
+				None => true,
+			};
 			if better {
 				best = Some(Ranked {
 					name: short_name(&city.name, 16),

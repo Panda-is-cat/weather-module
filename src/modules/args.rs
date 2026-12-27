@@ -54,6 +54,12 @@ pub enum Commands {
 	Vs(VsArgs),
 	/// Rank places by how good the weather is for an activity
 	Where(WhereArgs),
+	/// Daily climate normals, recent anomalies and heat or cold spells
+	Climate(ClimateArgs),
+	/// ENSO state from NOAA's Oceanic Niño Index
+	Enso(EnsoArgs),
+	/// JSON API on localhost for plan and where
+	Serve(ServeArgs),
 	/// Interactive terminal UI (needs a build with `--features tui`)
 	Tui(TuiArgs),
 }
@@ -74,6 +80,9 @@ pub struct SourceArgs {
 	/// Forecast models, comma separated [e.g.: best_match,icon_seamless]. Defaults to `analysis.models` in the config.
 	#[arg(long, short, use_value_delimiter = true, value_name = "MODEL,...")]
 	pub models: Vec<String>,
+
+	#[command(flatten)]
+	pub output: OutputArgs,
 }
 
 #[derive(Args, Debug)]
@@ -180,6 +189,56 @@ pub enum UnitArg {
 	Inch,
 }
 
+/// Output options shared by the analysis subcommands. They override the saved config for one run.
+#[derive(Args, Debug)]
+pub struct OutputArgs {
+	/// Units, comma separated [e.g.: f,mph,in]. Overrides the saved units for this run.
+	#[arg(long, short, use_value_delimiter = true, value_name = "UNIT,...")]
+	pub units: Vec<UnitArg>,
+
+	/// Output language [e.g.: zh_CN]. Overrides the saved language for this run.
+	#[arg(short, long, value_parser = parse_language_code)]
+	pub language: Option<String>,
+}
+
+#[derive(Args, Debug)]
+pub struct ClimateArgs {
+	/// Place to summarise. Defaults to the saved address.
+	pub place: Option<String>,
+
+	/// First year of the baseline period for the normals
+	#[arg(long, value_name = "YEAR", default_value_t = 1991)]
+	pub from: i32,
+
+	/// Last year of the baseline period for the normals
+	#[arg(long, value_name = "YEAR", default_value_t = 2020)]
+	pub to: i32,
+
+	#[command(flatten)]
+	pub output: OutputArgs,
+}
+
+#[derive(Args, Debug)]
+pub struct EnsoArgs {
+	/// Number of recent seasons to list
+	#[arg(long, default_value_t = 12, value_name = "N", value_parser = clap::value_parser!(u16).range(1..=200))]
+	pub last: u16,
+
+	#[command(flatten)]
+	pub output: OutputArgs,
+}
+
+#[derive(Args, Debug)]
+pub struct ServeArgs {
+	/// Port to listen on
+	#[arg(long, short, default_value_t = 8787)]
+	pub port: u16,
+
+	/// Address to bind. The API has no authentication, so keep the local default unless you need more.
+	#[arg(long, default_value = "127.0.0.1", value_name = "ADDR")]
+	pub bind: String,
+}
+
 fn parse_language_code(s: &str) -> Result<String> {
 	if s.len() < 2 {
 		bail!("\n  The language code must be at least two characters long.")
@@ -232,5 +291,30 @@ mod tests {
 	fn days_are_range_checked() {
 		assert!(Cli::try_parse_from(["wthrr", "plan", "Berlin", "--days", "0"]).is_err());
 		assert!(Cli::try_parse_from(["wthrr", "plan", "Berlin", "--days", "17"]).is_err());
+	}
+}
+
+#[cfg(test)]
+mod output_flag_tests {
+	use super::*;
+
+	#[test]
+	fn subcommands_accept_units_and_language() {
+		let cli = Cli::try_parse_from(["wthrr", "plan", "Berlin", "-u", "f,mph", "-l", "zh_CN"]).unwrap();
+		match cli.command {
+			Some(Commands::Plan(plan)) => {
+				assert_eq!(plan.source.output.units, vec![UnitArg::Fahrenheit, UnitArg::Mph]);
+				assert_eq!(plan.source.output.language.as_deref(), Some("zh_CN"));
+			}
+			other => panic!("unexpected command: {other:?}"),
+		}
+	}
+
+	#[test]
+	fn climate_enso_and_serve_parse() {
+		assert!(Cli::try_parse_from(["wthrr", "climate", "Berlin", "--from", "1981", "--to", "2010"]).is_ok());
+		assert!(Cli::try_parse_from(["wthrr", "enso", "--last", "6", "-l", "zh_CN"]).is_ok());
+		assert!(Cli::try_parse_from(["wthrr", "serve", "--port", "9000"]).is_ok());
+		assert!(Cli::try_parse_from(["wthrr", "enso", "--last", "0"]).is_err());
 	}
 }

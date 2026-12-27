@@ -42,3 +42,19 @@ precip_min = 0.2                # precipitation (mm/h) at or above which an hour
 
 [tui]
 theme = "default"               # Terminal UI theme: "default" | "dark" | "light" | "plain"
+
+# [places]                                   # Short names for addresses. Usable anywhere a place is accepted.
+# home = "1 Raffles Place, Singapore"
+#
+# [[analysis.activities]]                    # Add an activity, or change a built-in one by id.
+# id = "kayak"
+# name = "Kayak"
+# daylight = "day"                           # "any" | "day" | "night"
+# min_duration_h = 1.0
+# forbid = ["Thunderstorm", "Rain"]          # WeatherKind names
+# temp = { ideal = [15.0, 28.0], limit = [5.0, 35.0], weight = 0.6 }
+# wind = { ideal = [0.0, 15.0], limit = [0.0, 35.0], weight = 0.4 }
+#
+# [[analysis.activities]]                    # Remove a built-in activity.
+# id = "indoor"
+# disabled = true

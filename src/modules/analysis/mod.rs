@@ -7,5 +7,6 @@ pub mod activity;
 pub mod climate;
 pub mod consensus;
 pub mod events;
+pub mod oni;
 pub mod segment;
 pub mod types;

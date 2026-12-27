@@ -1,23 +1,46 @@
 //! Subcommand dispatch. Each subcommand loads its places, runs the pure analysis layer and prints the result.
 
 pub mod common;
+mod climate;
+mod enso;
 pub mod format;
 mod plan;
 mod rank;
+mod serve;
+pub mod text;
 mod vs;
 
 use anyhow::{bail, Result};
 
-use crate::modules::{args::Commands, config::Config};
+use crate::modules::{
+	args::{Commands, OutputArgs},
+	config::Config,
+	units::Units,
+};
 
 pub async fn run(command: &Commands, config: &Config) -> Result<()> {
 	match command {
-		Commands::Plan(args) => plan::run(args, config).await,
-		Commands::Vs(args) => vs::run(args, config).await,
-		Commands::Where(args) => rank::run(args, config).await,
+		Commands::Plan(args) => plan::run(args, &with_output(config, &args.source.output)).await,
+		Commands::Vs(args) => vs::run(args, &with_output(config, &args.source.output)).await,
+		Commands::Where(args) => rank::run(args, &with_output(config, &args.source.output)).await,
+		Commands::Climate(args) => climate::run(args, &with_output(config, &args.output)).await,
+		Commands::Enso(args) => enso::run(args, &with_output(config, &args.output)).await,
+		Commands::Serve(args) => serve::run(args, config).await,
 		#[cfg(feature = "tui")]
-		Commands::Tui(args) => crate::modules::tui::run(args, config).await,
+		Commands::Tui(args) => crate::modules::tui::run(args, &with_output(config, &args.source.output)).await,
 		#[cfg(not(feature = "tui"))]
 		Commands::Tui(_) => bail!("This build has no terminal UI. Rebuild with `cargo build --features tui`."),
 	}
+}
+
+/// The config with a subcommand's `-u` and `-l` applied for this run only. The saved config is not changed.
+fn with_output(config: &Config, output: &OutputArgs) -> Config {
+	let mut applied = config.clone();
+	if !output.units.is_empty() {
+		applied.units = Units::merge(&output.units, config.units);
+	}
+	if let Some(language) = &output.language {
+		applied.language.clone_from(language);
+	}
+	applied
 }

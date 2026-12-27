@@ -42,6 +42,18 @@ precip_min = 0.2                # precipitation (mm/h) at or above which an hour
 
 [tui]
 theme = "default"               # Terminal UI theme: "default" | "dark" | "light" | "plain"
+# [tui.buttons.days]                         # Days button in `wthrr tui`: enabled, and the days it cycles through.
+# enabled = true
+# options = [1, 2, 3, 7, 16]
+#
+# [tui.buttons.models]                       # Models button: enabled, and the model sets it cycles through.
+# enabled = true
+# options = [["best_match"], ["best_match", "icon_seamless"]]
+#
+# [tui.buttons.refresh]                      # Refresh button. `r` always refreshes.
+# enabled = true
+#
+# [aliases]                                  # Short names for command lines, e.g. morning = "plan home -d 1"
 
 # [places]                                   # Short names for addresses. Usable anywhere a place is accepted.
 # home = "1 Raffles Place, Singapore"

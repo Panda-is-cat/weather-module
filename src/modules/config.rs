@@ -12,7 +12,7 @@ use std::{
 };
 
 use super::{
-	args::Forecast,
+	args::{Forecast, COMMANDS},
 	analysis::{activity::ActivityConfig, types::SegmentThresholds},
 	display::gui_config::{ConfigFileGui, Gui},
 	units::{ConfigFileUnits, Units},
@@ -32,6 +32,8 @@ pub struct Config {
 	pub tui: TuiConfig,
 	/// `[places]`: short names that stand for an address, e.g. `home = "1 Raffles Place"`.
 	pub places: BTreeMap<String, String>,
+	/// `[aliases]`: command lines under a short name, e.g. `morning = "plan Home -d 1"`. Expanded before parsing.
+	pub aliases: BTreeMap<String, String>,
 }
 
 impl Default for Config {
@@ -45,6 +47,7 @@ impl Default for Config {
 			analysis: AnalysisConfig::default(),
 			tui: TuiConfig::default(),
 			places: BTreeMap::new(),
+			aliases: BTreeMap::new(),
 		}
 	}
 }
@@ -76,13 +79,81 @@ impl Default for AnalysisConfig {
 pub struct TuiConfig {
 	/// Colour theme: `default` | `dark` | `light` | `plain`.
 	pub theme: String,
+	/// `[tui.buttons]`: clickable controls that choose the parameters of the next refresh.
+	pub buttons: TuiButtons,
 }
 
 impl Default for TuiConfig {
 	fn default() -> Self {
 		Self {
 			theme: "default".to_string(),
+			buttons: TuiButtons::default(),
 		}
+	}
+}
+
+/// `[tui.buttons]`: each button can be turned off. Days and models cycle through their options on each click.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Default)]
+#[serde(default)]
+pub struct TuiButtons {
+	/// `[tui.buttons.days]`: forecast length.
+	pub days: DaysButton,
+	/// `[tui.buttons.models]`: forecast model sets.
+	pub models: ModelsButton,
+	/// `[tui.buttons.refresh]`: reloads the forecasts with the chosen parameters. `r` always does this.
+	pub refresh: ToggleButton,
+}
+
+/// `[tui.buttons.days]`.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[serde(default)]
+pub struct DaysButton {
+	pub enabled: bool,
+	/// Days to cycle through, each from 1 to 16.
+	pub options: Vec<u8>,
+}
+
+impl Default for DaysButton {
+	fn default() -> Self {
+		Self {
+			enabled: true,
+			options: vec![1, 2, 3, 7, 16],
+		}
+	}
+}
+
+/// `[tui.buttons.models]`.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[serde(default)]
+pub struct ModelsButton {
+	pub enabled: bool,
+	/// Model sets to cycle through. Each set is a list of model names, like `analysis.models`.
+	pub options: Vec<Vec<String>>,
+}
+
+impl Default for ModelsButton {
+	fn default() -> Self {
+		Self {
+			enabled: true,
+			options: vec![
+				vec!["best_match".to_string()],
+				vec!["best_match".to_string(), "icon_seamless".to_string()],
+				vec!["best_match".to_string(), "ecmwf_ifs025".to_string()],
+			],
+		}
+	}
+}
+
+/// A button with nothing to choose, such as Refresh.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[serde(default)]
+pub struct ToggleButton {
+	pub enabled: bool,
+}
+
+impl Default for ToggleButton {
+	fn default() -> Self {
+		Self { enabled: true }
 	}
 }
 
@@ -92,6 +163,30 @@ pub fn expand_alias<'a>(query: &'a str, places: &'a BTreeMap<String, String>) ->
 		.iter()
 		.find(|(name, _)| name.eq_ignore_ascii_case(query))
 		.map_or(query, |(_, address)| address.as_str())
+}
+
+/// Most alias expansions in one command line. Stops an alias that names itself from looping forever.
+const MAX_ALIAS_EXPANSIONS: usize = 8;
+
+/// Expand `[aliases]` in a command line. Only the first word after the program name can be an alias. Built-in commands
+/// are never replaced. An expansion may start with another alias, up to `MAX_ALIAS_EXPANSIONS` times.
+pub fn expand_command_aliases(mut argv: Vec<String>, aliases: &BTreeMap<String, String>) -> Vec<String> {
+	for _ in 0..MAX_ALIAS_EXPANSIONS {
+		let Some(first) = argv.get(1).cloned() else {
+			break;
+		};
+		if COMMANDS.contains(&first.as_str()) {
+			break;
+		}
+		let Some(expansion) = aliases.get(&first) else {
+			break;
+		};
+		let mut next = vec![argv[0].clone()];
+		next.extend(expansion.split_whitespace().map(str::to_string));
+		next.extend(argv.drain(2..));
+		argv = next;
+	}
+	argv
 }
 
 pub const CONFIG_DIR_NAME: &str = "weathercrab";
@@ -194,6 +289,21 @@ mod tests {
 			.unwrap()
 			.apply_to(&mut config);
 		config
+	}
+
+	#[test]
+	fn aliases_expand_the_first_word_only() {
+		let mut aliases = BTreeMap::new();
+		aliases.insert("morning".to_string(), "plan Home -d 1".to_string());
+		aliases.insert("plan".to_string(), "vs A B".to_string());
+		let argv: Vec<String> = ["wthrr", "morning", "-a", "run"].iter().map(|s| s.to_string()).collect();
+		assert_eq!(
+			expand_command_aliases(argv, &aliases),
+			vec!["wthrr", "plan", "Home", "-d", "1", "-a", "run"]
+		);
+		// A built-in command name is never replaced, even when an alias has the same name.
+		let argv: Vec<String> = ["wthrr", "plan", "Berlin"].iter().map(|s| s.to_string()).collect();
+		assert_eq!(expand_command_aliases(argv, &aliases), vec!["wthrr", "plan", "Berlin"]);
 	}
 
 	#[test]

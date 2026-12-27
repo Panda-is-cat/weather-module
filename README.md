@@ -100,7 +100,9 @@ Besides the default view, wthrr has several subcommands. Plain `wthrr <ADDRESS> 
 | `climate` | Monthly normals over a baseline period (default 1991–2020), the last 30 days against that normal, and heat or cold spells over the last year. Uses observed data from the Open-Meteo archive | `wthrr climate Berlin --from 1991 --to 2020` |
 | `enso` | Latest ENSO state from NOAA CPC's Oceanic Niño Index, the recent seasons, and the most recent El Niño and La Niña episodes | `wthrr enso --last 12` |
 | `serve` | Local JSON API for `plan` and `where` (see below) | `wthrr serve --port 8787` |
-| `tui` | Interactive view with one tab per place. `r` reloads the forecasts (needs a build with `--features tui`) | `cargo run --features tui -- tui Berlin Paris` |
+| `tui` | Interactive view with one tab per place. Buttons choose the days and models for the next refresh, `r` or Refresh reloads (needs a build with `--features tui`) | `cargo run --features tui -- tui Berlin Paris` |
+| `tutorial` | Short lessons, one per module. Pick from a list or name a module. Nothing opens on first launch; this only runs when you call it | `wthrr tutorial plan` |
+| `preset` | List, show, apply or save presets: named sets of `[analysis]` and `[tui]` settings (see below) | `wthrr preset apply minimal` |
 
 Useful flags:
 
@@ -111,7 +113,7 @@ Useful flags:
 
 Analysis always uses metric values internally. Output is converted to the units in your config.
 
-The analysis subcommands print in English or Simplified Chinese (any `zh` language tag, such as `zh_CN`). Other languages currently fall back to English.
+The analysis subcommands print in English or Simplified Chinese (any `zh` language tag, such as `zh_CN`). Other languages currently fall back to English. The strings live in `locales/fluent/en-US.ftl` and `locales/fluent/zh-CN.ftl`. If a file cannot be used, the built-in tables in `src/modules/commands/text.rs` take over, and a debug build prints a warning on the last line.
 
 ### Local JSON API
 
@@ -184,6 +186,56 @@ disabled = true
 ```
 
 For a metric, `ideal` is the range that scores 100, and the score falls to 0 at `limit`. The limits must satisfy `limit[0] <= ideal[0] <= ideal[1] <= limit[1]`.
+
+### Presets
+
+A preset is a named set of `[analysis]` and `[tui]` settings. Two presets ship with wthrr:
+
+- `minimal`: one forecast model, the plain theme, and only the days and refresh buttons.
+- `full`: three forecast models, the default theme, and every button on with more options.
+
+```sh
+wthrr preset list                  # built-in and saved presets
+wthrr preset show minimal          # print a preset
+wthrr preset apply full            # write it into wthrr.toml
+wthrr preset save mine             # save the current analysis and tui settings as "mine"
+```
+
+Applying a preset changes only the keys it sets. Tables merge key by key. Lists are replaced, so a preset that sets `options` replaces the whole list. Your own presets are TOML files in the `presets/` folder next to `wthrr.toml`. A file with the same name as a built-in preset takes its place.
+
+### Command aliases
+
+`[aliases]` gives a command line a short name. Only the first word can be an alias, and built-in commands are never replaced:
+
+```toml
+[aliases]
+morning = "plan home -d 1 -a run"
+```
+
+Then `wthrr morning` runs `wthrr plan home -d 1 -a run`. Words are split on spaces, so quote-free values only. Extra arguments after the alias are added to the end. An alias may name another alias, up to 8 steps.
+
+### Terminal UI buttons
+
+With `--features tui`, the buttons under the tables choose the parameters of the next refresh. Click Days or Models to step through their options, then click Refresh or press `r`:
+
+```toml
+[tui.buttons.days]
+enabled = true
+options = [1, 2, 3, 7, 16]          # each from 1 to 16
+
+[tui.buttons.models]
+enabled = true
+options = [["best_match"], ["best_match", "icon_seamless"]]
+
+[tui.buttons.refresh]
+enabled = true                       # `r` works whether or not this button is shown
+```
+
+Set `enabled = false` to hide a button. Options that are not valid stop the UI with a message before it starts.
+
+### Tutorial
+
+`wthrr tutorial` opens a list of lessons, one per module. `wthrr tutorial climate` prints a single lesson. Each lesson gives the function and the principle of the module, plus its settings and examples where it has them. Nothing opens on first launch. The tutorial runs only when you call it.
 
 ## Installation
 

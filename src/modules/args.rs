@@ -4,6 +4,9 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 use serde::{Deserialize, Serialize};
 use strum_macros::AsRefStr;
 
+/// Built-in command names. A first word that is one of these is never treated as an alias.
+pub const COMMANDS: [&str; 10] = ["help", "plan", "vs", "where", "climate", "enso", "serve", "tui", "tutorial", "preset"];
+
 #[derive(Parser)]
 #[command(
 	author,
@@ -62,6 +65,13 @@ pub enum Commands {
 	Serve(ServeArgs),
 	/// Interactive terminal UI (needs a build with `--features tui`)
 	Tui(TuiArgs),
+	/// Short lessons, one per module. Choose from a list or name a module, e.g. `wthrr tutorial plan`
+	Tutorial(TutorialArgs),
+	/// List, show, apply or save presets: named sets of settings
+	Preset {
+		#[command(subcommand)]
+		action: PresetAction,
+	},
 }
 
 /// Options shared by every analysis subcommand.
@@ -134,6 +144,30 @@ pub struct TuiArgs {
 
 	#[command(flatten)]
 	pub source: SourceArgs,
+}
+
+#[derive(Args, Debug)]
+pub struct TutorialArgs {
+	/// Module to read, e.g. plan. Leave out to choose from a list.
+	#[arg(value_name = "MODULE")]
+	pub topic: Option<String>,
+
+	/// Output language [e.g.: en_US]
+	#[allow(clippy::doc_markdown)]
+	#[arg(short, long, value_parser = parse_language_code)]
+	pub language: Option<String>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum PresetAction {
+	/// List built-in and saved presets
+	List,
+	/// Print a preset's settings
+	Show { name: String },
+	/// Apply a preset to the saved config. Only the keys it sets change.
+	Apply { name: String },
+	/// Save the current [analysis] and [tui] settings as a preset
+	Save { name: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, AsRefStr, Serialize, Deserialize, Hash)]

@@ -1,0 +1,19 @@
+# Built-in preset "full": three forecast models for model agreement, the default theme, and every button on with more options.
+# Apply with `wthrr preset apply full`. Only the keys below change.
+
+[analysis]
+models = ["best_match", "ecmwf_ifs025", "icon_seamless"]
+
+[tui]
+theme = "default"
+
+[tui.buttons.days]
+enabled = true
+options = [1, 2, 3, 5, 7, 10, 14, 16]
+
+[tui.buttons.models]
+enabled = true
+options = [["best_match"], ["best_match", "icon_seamless"], ["best_match", "ecmwf_ifs025", "icon_seamless"]]
+
+[tui.buttons.refresh]
+enabled = true

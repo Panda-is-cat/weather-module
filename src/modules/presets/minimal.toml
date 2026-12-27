@@ -1,0 +1,18 @@
+# Built-in preset "minimal": one forecast model, a plain theme, and fewer buttons.
+# Apply with `wthrr preset apply minimal`. Only the keys below change.
+
+[analysis]
+models = ["best_match"]
+
+[tui]
+theme = "plain"
+
+[tui.buttons.days]
+enabled = true
+options = [1, 2, 7]
+
+[tui.buttons.models]
+enabled = false
+
+[tui.buttons.refresh]
+enabled = true
